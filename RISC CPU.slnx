@@ -1,4 +1,6 @@
 <Solution>
-  <Project Path="../RISC CPU Tests/RISC CPU Tests.csproj" Id="35d317ec-4d0b-4632-af44-a12e313a75e0" />
-  <Project Path="RISC CPU Assembler.csproj" />
+  <Project Path="RISC CPU Assembler/RISC CPU Assembler.csproj" />
+  <Project Path="RISC CPU Simulation/RISC CPU Simulation.csproj" />
+  <Project Path="RISC CPU Tests/RISC CPU Tests.csproj" />
+  <Project Path="RISC CPU.csproj" />
 </Solution>

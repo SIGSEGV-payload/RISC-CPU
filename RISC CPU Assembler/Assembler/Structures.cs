@@ -7,10 +7,16 @@ namespace RISC_CPU.Assembler
     //  Assembler exception — carries the source line number
     // ============================================================
     public sealed class AsmException : Exception {
-        public int LineNumber { get; }
+        public uint LineNumber { get; }
         public string SourceLine { get; }
 
         public AsmException(int lineNumber, string message, string sourceLine = "")
+            : base($"Line {lineNumber}: {message}")
+        {
+            LineNumber = (uint)lineNumber;
+            SourceLine = sourceLine;
+        }
+        public AsmException(uint lineNumber, string message, string sourceLine = "")
             : base($"Line {lineNumber}: {message}")
         {
             LineNumber = lineNumber;
@@ -31,23 +37,23 @@ namespace RISC_CPU.Assembler
     public sealed record Symbol(
         string Name,
         SymbolKind Kind,
-        int Offset,       // relative to the start of the section (TextBase / DataBase)
-        int Size,         // 0 for Code, size in bytes for Data
-        int LineNumber
+        uint Offset,       // relative to the start of the section (TextBase / DataBase)
+        uint Size,         // 0 for Code, size in bytes for Data
+        uint LineNumber
     );
 
     // ============================================================
     //  Symbol table — with duplicate detection
     // ============================================================
     public sealed class SymbolTable {
-        private readonly Dictionary<string, Symbol> _byName = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, Symbol> _byName = new(StringComparer.OrdinalIgnoreCase);
 
         public IReadOnlyDictionary<string, Symbol> All => _byName;
         public int Count => _byName.Count;
 
         public void Add(Symbol symbol) {
             if (_byName.ContainsKey(symbol.Name))
-                throw new AsmException(symbol.LineNumber, $"label '{symbol.Name}' is already defined");
+                throw new AsmException((int)symbol.LineNumber, $"label '{symbol.Name}' is already defined");
 
             _byName[symbol.Name] = symbol;
         }
@@ -70,17 +76,20 @@ namespace RISC_CPU.Assembler
     public sealed class AssembledProgram {
         public required uint[] Code { get; init; }
         public required byte[] Data { get; init; }
-        public required int EntryPoint { get; init; }
+        public required uint EntryPoint { get; init; }
         public required SymbolTable Symbols { get; init; }
 
-        public int TextBase { get; init; }
-        public int DataBase { get; init; }
+        public uint TextBase { get; init; }
+        public uint DataBase { get; init; }
 
         // Convenience for the loader: a single flat memory image
         public byte[] ToMemoryImage() {
-            var image = new byte[Code.Length * 4 + Data.Length];
-            Buffer.BlockCopy(Code, 0, image, TextBase, Code.Length * 4);
-            Buffer.BlockCopy(Data, 0, image, DataBase, Data.Length);
+            var length = Math.Max(TextBase + Code.Length * 4, DataBase + Data.Length);
+            var image = new byte[length];
+
+            Buffer.BlockCopy(Code, 0, image, (int)TextBase, Code.Length * 4);
+            Buffer.BlockCopy(Data, 0, image, (int)DataBase, Data.Length);
+            
             return image;
         }
     }

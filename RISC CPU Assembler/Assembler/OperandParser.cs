@@ -27,27 +27,26 @@ namespace RISC_CPU.Assembler {
         //  Parse a register operand: "r5", "a0", "zero", ...
         // ============================================================
         public static byte ParseRegister(string token, int lineNumber) {
-            token = token.Trim();
+            token = token.Trim().ToLower();
 
             // Decline string and char literals as registers, since they are valid immediates.
             if (token.Length > 0 && (token[0] == '"' || token[0] == '\''))
                 throw new AsmException(lineNumber, $"expected a register, got literal {token}");
 
+            // ABI name
+            if (AbiNames.TryGetValue(token, out byte abi))
+                return abi;
+
             // rN form
-            if (token.Length >= 2 && token[0] == 'R') {
+            if (token.Length >= 2 && token[0] == 'r') {
                 if (
                     int.TryParse(
                         token.AsSpan(1), NumberStyles.None,
                         CultureInfo.InvariantCulture, out int n
                     ) && n >= 0 && n <= 31
                 ) return (byte)n;
-
-                throw new AsmException(lineNumber, $"invalid register '{token}'");
             }
 
-            // ABI name
-            if (AbiNames.TryGetValue(token, out byte abi))
-                return abi;
 
             throw new AsmException(lineNumber, $"invalid register '{token}'");
         }
@@ -110,7 +109,7 @@ namespace RISC_CPU.Assembler {
                 throw new AsmException(lineNumber, $"invalid immediate '{token}'");
             }
         }
-
+        
         private static int UnescapeChar(char c, int lineNumber) => c switch {
             'n' => '\n',
             't' => '\t',
@@ -128,11 +127,12 @@ namespace RISC_CPU.Assembler {
         //  Returns (register, immediate). The register is -1 if absent.
         // ============================================================
         public static (byte rs1, int imm) ParseMemoryOperand(string token, int lineNumber) {
-            token = token.Trim().ToUpper();
+            token = token.Trim().ToLower();
 
             int open = token.IndexOf('(');
             if (open == -1) {
                 // no register form; caller decides whether that is OK
+
                 int immOnly = ParseImmediate(token, lineNumber);
                 return (unchecked((byte)0xFF), immOnly);
             }

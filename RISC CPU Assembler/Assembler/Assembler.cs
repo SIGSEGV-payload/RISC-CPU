@@ -7,8 +7,8 @@ using Encoder = RISC_CPU.Isa.Encoder;
 
 namespace RISC_CPU.Assembler {
     public sealed class Assembler {
-        private const int TextBase = 0;
-        private int DataBase = -1;
+        private const uint TextBase = 0;
+        private uint DataBase = 0;
 
         // ============================================================
         //  Public API
@@ -19,11 +19,18 @@ namespace RISC_CPU.Assembler {
             var symbols = new SymbolTable();
             var (codeSize, dataSize) = Pass1CollectSymbols(lines, symbols);
 
-            var code = Pass2EmitCode(lines, symbols, codeSize);
-            this.DataBase = codeSize; // DataBase is the offset after the .text section
-            var data = Pass2EmitData(lines, symbols, dataSize);
+            this.DataBase = TextBase + codeSize; // DataBase is the offset after the .text section
 
-            int entry = ResolveEntryPoint(symbols);
+            var code = Pass2EmitCode(lines, symbols, (int)codeSize);
+            var data = Pass2EmitData(lines, symbols, (int)dataSize);
+
+            if (code.Length != codeSize / 4)
+                throw new InvalidOperationException($"Pass2EmitCode returned {code.Length} words, expected {codeSize / 4}");
+
+            if (data.Length != dataSize)
+                throw new InvalidOperationException($"Pass2EmitData returned {data.Length} words, expected {dataSize}");
+
+            uint entry = ResolveEntryPoint(symbols);
 
             return new AssembledProgram {
                 Code = code, TextBase = TextBase,
@@ -58,12 +65,11 @@ namespace RISC_CPU.Assembler {
         //
         //  Returns (bytes in .text, bytes in .data).
         // ============================================================
-        private (int codeSize, int dataSize) Pass1CollectSymbols(
+        private (uint codeSize, uint dataSize) Pass1CollectSymbols(
             List<SourceLine> lines, SymbolTable symbols
         ) {
-
-            int codeOffset = 0;
-            int dataOffset = 0;
+            uint codeOffset = 0;
+            uint dataOffset = 0;
 
             foreach (var line in lines) {
                 // ------------------------------------------------
@@ -77,14 +83,14 @@ namespace RISC_CPU.Assembler {
                         _ => throw new AsmException(line.LineNumber, $"label '{line.Label}' is not inside a section"),
                     };
 
-                    int offset = kind == SymbolKind.Code ? codeOffset : dataOffset;
+                    uint offset = kind == SymbolKind.Code ? codeOffset : dataOffset;
 
                     symbols.Add(new Symbol(
                         Name: line.Label,
                         Kind: kind,
                         Offset: offset,
                         Size: 0,
-                        LineNumber: line.LineNumber
+                        LineNumber: (uint)line.LineNumber
                     ));
                 }
 
@@ -102,8 +108,8 @@ namespace RISC_CPU.Assembler {
                     if (n < 0 || n > 12)
                         throw new AsmException(line.LineNumber, $".align exponent must be in 0..12, got {n}");
                     
-                    int align = 1 << n;
-                    int padding = (align - (dataOffset % align)) % align;
+                    uint align = (uint)(1 << n);
+                    uint padding = (align - (dataOffset % align)) % align;
                     dataOffset += padding;
                 } else if (line.Directive != null) {
                     dataOffset += SizeOfDirective(line);
@@ -117,20 +123,20 @@ namespace RISC_CPU.Assembler {
         //  Compute how many bytes a data directive occupies in Pass 1.
         //  Sizes are computed without parsing numeric values.
         // ============================================================
-        private int SizeOfDirective(SourceLine line) {
+        private uint SizeOfDirective(SourceLine line) {
             switch (line.Directive) {
                 case ".word":
-                    return 4 * line.Args.Length;
+                    return 4 * (uint)line.Args.Length;
                 case ".half":
-                    return 2 * line.Args.Length;
+                    return 2 * (uint)line.Args.Length;
                 case ".byte":
-                    return 1 * line.Args.Length;
+                    return 1 * (uint)line.Args.Length;
                 case ".string": {
-                    int total = 0;
+                    uint total = 0;
                     foreach (var arg in line.Args) {
                         // Excepts error if the string literal is malformed (e.g. missing quotes, invalid escape).
                         string unescaped = StringLiterals.Unescape(arg, line.LineNumber);
-                        total += unescaped.Length + 1; // + NUL terminator
+                        total += (uint)unescaped.Length + 1; // + NUL terminator
                     }
                     return total;
                 }
@@ -142,7 +148,7 @@ namespace RISC_CPU.Assembler {
                     if (n < 0)
                         throw new AsmException(line.LineNumber, $".space size must be non-negative, got {n}");
 
-                    return n;
+                    return (uint)n;
                 }
                 case ".align": {
                     // .align consumes padding bytes; the actual amount depends on
@@ -193,6 +199,7 @@ namespace RISC_CPU.Assembler {
 
             byte rd = 0, rs1 = 0, rs2 = 0;
             int imm = 0;
+            Symbol sym;
 
             switch (cmd) {
                 // ---------------- R-type ----------------
@@ -208,7 +215,23 @@ namespace RISC_CPU.Assembler {
                 }
 
                 // ---------------- I-type arithmetic ----------------
-                case COMMANDS.ADDI: case COMMANDS.SLTI: case COMMANDS.SLTIU:
+                case COMMANDS.ADDI: // Added ability to load lower 12 bits of a label into a register
+                    rd = OperandParser.ParseRegister(line.Args[0], line.LineNumber);
+                    rs1 = OperandParser.ParseRegister(line.Args[1], line.LineNumber);
+                    
+                    if (symbols.TryGet(line.Args[2], out sym)) {
+                        if (sym.Kind != SymbolKind.Data)
+                            throw new AsmException(line.LineNumber, $"label '{line.Args[2]}' is not in .data, cannot be used with {line.Mnemonic}", line.RawText);
+                        
+                        imm = (int)(sym.Offset + DataBase); // absolute address
+                        imm &= 0xFFF; // Keep only the lower 12 bits
+                    } else {
+                        imm = OperandParser.ParseImmediate(line.Args[2], line.LineNumber);
+                    }
+
+
+                    break;
+                case COMMANDS.SLTI: case COMMANDS.SLTIU:
                 case COMMANDS.XORI: case COMMANDS.ORI:  case COMMANDS.ANDI: {
                     RequireArgCount(line, 3);
                     rd  = OperandParser.ParseRegister(line.Args[0], line.LineNumber);
@@ -234,6 +257,7 @@ namespace RISC_CPU.Assembler {
                 case COMMANDS.LB: case COMMANDS.LH: case COMMANDS.LW:
                 case COMMANDS.LBU: case COMMANDS.LHU: {
                     RequireArgCount(line, 2);
+
                     rd = OperandParser.ParseRegister(line.Args[0], line.LineNumber);
                     var (rs, offset) = OperandParser.ParseMemoryOperand(
                         line.Args[1], line.LineNumber
@@ -299,7 +323,17 @@ namespace RISC_CPU.Assembler {
                 case COMMANDS.LUI: case COMMANDS.AUIPC: {
                     RequireArgCount(line, 2);
                     rd  = OperandParser.ParseRegister(line.Args[0], line.LineNumber);
-                    imm = OperandParser.ParseImmediate(line.Args[1], line.LineNumber);
+                    
+                    if (symbols.TryGet(line.Args[1], out sym)) {
+                        if (sym.Kind != SymbolKind.Data)
+                            throw new AsmException(line.LineNumber, $"label '{line.Args[1]}' is not in .data, cannot be used with {line.Mnemonic}", line.RawText);
+                        
+                        imm = (int)(sym.Offset + DataBase); // absolute address
+                        imm >>= 12; // Keep only the upper 20 bits
+                    } else {
+                        imm = OperandParser.ParseImmediate(line.Args[1], line.LineNumber);
+                    }
+
                     break;
                 }
 
@@ -341,7 +375,7 @@ namespace RISC_CPU.Assembler {
                     throw new AsmException(line.LineNumber, $"branch/jump target '{arg}' is in .data, not .text", line.RawText);
 
                 // TextBase is 0, so the symbol's absolute address is its offset.
-                int target = sym.Offset;
+                int target = (int)sym.Offset;
                 return target - pc;
             }
 
@@ -476,7 +510,7 @@ namespace RISC_CPU.Assembler {
 
             // Allow to point at code with label
             if (symbols.TryGet(arg, out var sym)) {
-                return sym.Offset + (sym.Kind == SymbolKind.Code ? TextBase : DataBase);
+                return (int)(sym.Offset + (sym.Kind == SymbolKind.Code ? TextBase : DataBase));
             }
 
             throw new AsmException(line.LineNumber, $".word operand '{arg}' is neither a number nor a known label", line.RawText);
@@ -520,7 +554,7 @@ namespace RISC_CPU.Assembler {
         //  1) label _start in .text
         //  2) fallback: 0
         // ============================================================
-        private int ResolveEntryPoint(SymbolTable symbols) {
+        private uint ResolveEntryPoint(SymbolTable symbols) {
             if (symbols.TryGet("_start", out var s)) {
                 if (s.Kind != SymbolKind.Code)
                     throw new AsmException(s.LineNumber, "label '_start' must be inside the .text section");

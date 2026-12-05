@@ -1,0 +1,19 @@
+﻿; entry point: 0x00000000
+; code size:   24 bytes
+; data size:   7 bytes
+
+0000: 00A00513    I-type
+0004: 00000593    I-type
+0008: 00A585B3    R-type
+000C: FFF50513    I-type
+0010: FE051CE3    BRANCH
+0014: 00000073    SYSTEM
+
+; data section:
+0000: 48
+0001: 65
+0002: 6C
+0003: 6C
+0004: 6F
+0005: 0A
+0006: 00

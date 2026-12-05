@@ -1,0 +1,8 @@
+{
+  "profiles": {
+    "RISC CPU Simulation": {
+      "commandName": "Project",
+      "commandLineArgs": "\"C:\\Projects\\C#\\RISC CPU Simulation\\Examples\\memory.bin\" --trace --steps"
+    }
+  }
+}
