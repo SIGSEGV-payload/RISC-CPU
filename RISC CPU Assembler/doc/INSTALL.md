@@ -1,8 +1,11 @@
 # CLI и формат выходных файлов
 
-## 1. Запуск
-
-Проект является исполняемым .NET-приложением (`OutputType=Exe`, `TargetFramework=net10.0`).
+## 1. Установка и запуск
+Установка:
+```bash
+git clone https://github.com/amesu-dev/RISC-CPU.git
+cd "RISC-CPU/RISC CPU Assembler"
+```
 
 Сборка:
 ```bash
