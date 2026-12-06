@@ -3,7 +3,7 @@
 ## 1. Установка и запуск
 Установка:
 ```bash
-git clone https://github.com/amesu-dev/RISC-CPU.git
+git clone https://github.com/SIGSEGV-payload/RISC-CPU.git
 cd "RISC-CPU/RISC CPU Assembler"
 ```
 
