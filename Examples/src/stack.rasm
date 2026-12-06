@@ -1,0 +1,32 @@
+.text
+_start:
+  # Prologue: allocate stack space and save ra
+  addi sp, sp, -16        # Move stack pointer down (16-byte aligned per standard ABI)
+  sw   ra, 12(sp)         # Store 32-bit return address onto the stack
+
+  # ... function body (safe to call other functions here) ...
+  jal ra, _func1
+  addi r17, zero, 0x111
+
+  # Epilogue: restore ra, deallocate stack space, and return
+  lw   ra, 12(sp)         # Load return address back into ra
+  addi sp, sp, 16         # Restore stack pointer
+  ecall
+
+_func1:
+  # Prologue: allocate stack space and save ra
+  addi sp, sp, -16        # Move stack pointer down (16-byte aligned per standard ABI)
+  sw   ra, 12(sp)         # Store 32-bit return address onto the stack
+
+  # ... function body (safe to call other functions here) ...
+  jal ra, _func2
+  addi r18, zero, 0x321
+
+  # Epilogue: restore ra, deallocate stack space, and return
+  lw   ra, 12(sp)         # Load return address back into ra
+  addi sp, sp, 16         # Restore stack pointer
+  jalr zero, 0(ra)        # Return
+
+_func2:
+  addi r19, zero, 0x123
+  jalr zero, 0(ra)        # Return

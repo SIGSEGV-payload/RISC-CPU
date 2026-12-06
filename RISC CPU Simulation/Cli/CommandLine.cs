@@ -52,23 +52,24 @@ namespace RISC_CPU_Simulation.Cli {
                             return opts; // Return Error
                         }
                         opts.InputPath = path;
+                        index += 1; // Skip the value
                         break;
 
                     default:
                         if (arg.StartsWith("--input=")) {
                             int is_quoted = arg.Contains("\"") ? 1 : 0;
 
-                            opts.InputPath = arg.Substring("--input=".Length + is_quoted, arg.Length - is_quoted);
+                            var head_len = "--input=".Length + is_quoted;
+                            opts.InputPath = arg.Substring(head_len, arg.Length - head_len);
                         } else if (arg.StartsWith("-")) {
                             opts.Error = $"unknown option '{arg}'";
                             return opts;
                         }
-                        if (opts.InputPath != null) {
+                        else if (opts.InputPath != null) {
                             opts.Error = $"unexpected extra argument '{arg}'";
                             return opts;
-                        }
-
-                        opts.InputPath = arg;
+                        } else opts.InputPath = arg;
+                        
                         break;
                 }
             }

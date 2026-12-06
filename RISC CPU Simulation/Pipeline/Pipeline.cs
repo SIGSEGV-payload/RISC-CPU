@@ -55,7 +55,6 @@ namespace RISC_CPU.Simulator.Pipeline {
         public ulong Cycles { get; private set; }
         public ulong InstructionsRetired { get; private set; }
         public ulong StallCycles { get; private set; }
-        public ulong FlushCycles { get; private set; }
 
         public event Action<PipelineTrace>? OnTrace;
 
@@ -67,6 +66,9 @@ namespace RISC_CPU.Simulator.Pipeline {
 
         public Pipeline(RegisterFile regs, Memory mem, uint entryPoint) {
             _regs = regs;
+
+            regs.Write(2, (uint)mem.Size); // sp is initialized to the end of memory
+
             _mem = mem;
             _pc = entryPoint;
         }
@@ -292,6 +294,7 @@ namespace RISC_CPU.Simulator.Pipeline {
                 states.branchTarget = _idEx.Control.Jalr
                     ? (op1 + (uint)_idEx.Imm) & ~1u
                     : _idEx.Pc + (uint)_idEx.Imm;
+                aluResult = _idEx.Pc + 4; // return address
             }
 
             if (_idEx.Command is COMMANDS.ECALL or COMMANDS.EBREAK) {
@@ -368,12 +371,6 @@ namespace RISC_CPU.Simulator.Pipeline {
                 trace.IfPc = _ifId.Pc;
                 trace.IfText = "drain";
             } else if (hazard.FlushIfId) {
-                nextIfId = _ifId;
-                trace.IfPc = _ifId.Pc;
-                trace.IfText = "freeze";
-            } else if (states.branchTaken) {
-                FlushCycles = 2;
-
                 nextIfId = default;
                 _pc = states.branchTarget;
                 trace.IfText = "flush";
