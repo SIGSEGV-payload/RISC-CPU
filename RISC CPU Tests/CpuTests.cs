@@ -1,6 +1,9 @@
-﻿using RISC_CPU.Simulator;
-using RISC_CPU.Assembler;
+﻿using RISC_CPU.Assembler;
+using RISC_CPU.Simulator;
+using RISC_CPU.Simulator.Core;
+using RISC_CPU.Simulator.Pipeline;
 using System;
+using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.Text;
 using Xunit;
@@ -27,8 +30,7 @@ namespace RISC_CPU_Tests {
         }
 
         [Fact]
-        public void SimpleAddSub_ComputesInRegister()
-        {
+        public void SimpleAddSub_ComputesInRegister() {
             var program = new Assembler().Assemble(@"
                 .text
                 _start:
@@ -100,7 +102,7 @@ namespace RISC_CPU_Tests {
             Assert.Equal(0u, cpu.Registers.Read(10)); // r10
             Assert.Equal(15u, cpu.Registers.Read(11));  // a1
         }
-    
+
         [Fact]
         public void MemoryOperations() {
             var program = new Assembler().Assemble(@"
@@ -158,6 +160,189 @@ namespace RISC_CPU_Tests {
             Assert.Equal(0x1B2B3B4Bu, myDest1Value);
             Assert.Equal(0x4C3C2C1Cu, myDest2Value);
         }
-    
     }
+
+    public class PipelineRegressionTests {
+        private const int MemorySize = 256;
+        private const uint DataAddress = 128;
+        private const uint Ebreak = 0x00100073;
+
+        private static uint EncodeI(
+            int opcode, int rd, int funct3, int rs1, int imm) {
+            return ((uint)imm & 0xFFF) << 20
+                 | (uint)rs1 << 15
+                 | (uint)funct3 << 12
+                 | (uint)rd << 7
+                 | (uint)opcode;
+        }
+
+        private static uint EncodeR(
+            int rd, int funct3, int rs1, int rs2,
+            int funct7 = 0) {
+            return (uint)funct7 << 25
+                 | (uint)rs2 << 20
+                 | (uint)rs1 << 15
+                 | (uint)funct3 << 12
+                 | (uint)rd << 7
+                 | 0x33u;
+        }
+
+        private static uint EncodeS(
+            int funct3, int rs1, int rs2, int imm) {
+            uint value = (uint)imm & 0xFFF;
+
+            return ((value >> 5) & 0x7F) << 25
+                 | (uint)rs2 << 20
+                 | (uint)rs1 << 15
+                 | (uint)funct3 << 12
+                 | (value & 0x1F) << 7
+                 | 0x23u;
+        }
+
+        private static uint EncodeB(
+            int funct3, int rs1, int rs2, int imm) {
+            uint value = (uint)imm & 0x1FFF;
+
+            return ((value >> 12) & 1) << 31
+                 | ((value >> 5) & 0x3F) << 25
+                 | (uint)rs2 << 20
+                 | (uint)rs1 << 15
+                 | (uint)funct3 << 12
+                 | ((value >> 1) & 0xF) << 8
+                 | ((value >> 11) & 1) << 7
+                 | 0x63u;
+        }
+
+        private static (Pipeline cpu, RegisterFile regs, Memory mem) CreateCpu(params uint[] instructions) {
+            var mem = new Memory(MemorySize);
+            var regs = new RegisterFile();
+
+            byte[] image = new byte[instructions.Length * 4];
+
+            for (int i = 0; i < instructions.Length; i++) {
+                BinaryPrimitives.WriteUInt32LittleEndian(
+                    image.AsSpan(i * 4, 4),
+                    instructions[i]);
+            }
+
+            mem.Load(0, image);
+
+            var cpu = new Pipeline(regs, mem, 0);
+
+            return (cpu, regs, mem);
+        }
+
+        private static void Run(Pipeline cpu) {
+            const int maxCycles = 200;
+
+            for (int i = 0; i < maxCycles && !cpu.Halted; i++)
+                cpu.Tick();
+
+            Assert.True(
+                cpu.Halted,
+                $"Processor did not halt. Reason: {cpu.HaltReason}");
+        }
+
+        // ---------------------------------------------------------
+        // 1. LOAD-USE HAZARD
+        // ---------------------------------------------------------
+
+        [Fact]
+        public void LoadUseHazard_ShouldInsertOneStall() {
+            var (cpu, regs, mem) = CreateCpu(
+                EncodeI(0x13, 1, 0, 0, (int)DataAddress), // addi x1,x0,128
+                EncodeI(0x03, 2, 2, 1, 0),                // lw x2,0(x1)
+                EncodeI(0x13, 3, 0, 2, 1),                // addi x3,x2,1
+                Ebreak
+            );
+
+            mem.StoreWord(DataAddress, 41);
+
+            Run(cpu);
+
+            Assert.Equal(42u, regs.Read(3));
+            Assert.Equal(1UL, cpu.StallCycles);
+        }
+
+        // ---------------------------------------------------------
+        // 2. EX/MEM AND MEM/WB FORWARDING
+        // ---------------------------------------------------------
+
+        [Fact]
+        public void AluForwarding_ShouldUseLatestRegisterValues() {
+            var (cpu, regs, _) = CreateCpu(
+                EncodeI(0x13, 1, 0, 0, 5), // addi x1,x0,5
+                EncodeI(0x13, 2, 0, 1, 7), // addi x2,x1,7
+                EncodeR(3, 0, 1, 2),       // add x3,x1,x2
+                Ebreak
+            );
+
+            Run(cpu);
+
+            Assert.Equal(5u, regs.Read(1));
+            Assert.Equal(12u, regs.Read(2));
+            Assert.Equal(17u, regs.Read(3));
+        }
+
+        // ---------------------------------------------------------
+        // 3. STORE DATA FORWARDING
+        // ---------------------------------------------------------
+
+        [Fact]
+        public void StoreForwarding_ShouldWriteLatestValueToMemory() {
+            var (cpu, regs, mem) = CreateCpu(
+                EncodeI(0x13, 1, 0, 0, (int)DataAddress),
+                EncodeI(0x13, 2, 0, 0, 0x55),
+                EncodeS(2, 1, 2, 0),       // sw x2,0(x1)
+                EncodeI(0x03, 3, 2, 1, 0), // lw x3,0(x1)
+                Ebreak
+            );
+
+            Run(cpu);
+
+            Assert.Equal(0x55u, mem.LoadWord(DataAddress));
+            Assert.Equal(0x55u, regs.Read(3));
+        }
+
+        // ---------------------------------------------------------
+        // 4. TAKEN BRANCH
+        // ---------------------------------------------------------
+
+        [Fact]
+        public void TakenBranch_ShouldFlushWrongPathInstructions() {
+            var (cpu, regs, _) = CreateCpu(
+                EncodeI(0x13, 1, 0, 0, 1), // addi x1,x0,1
+                EncodeB(0, 1, 1, 8),       // beq x1,x1,+8
+                EncodeI(0x13, 5, 0, 0, 99),// addi x5,x0,99 (skip)
+                EncodeI(0x13, 3, 0, 0, 7), // addi x3,x0,7
+                Ebreak
+            );
+
+            Run(cpu);
+
+            Assert.Equal(0u, regs.Read(5));
+            Assert.Equal(7u, regs.Read(3));
+        }
+
+        // ---------------------------------------------------------
+        // 5. NOT TAKEN BRANCH
+        // ---------------------------------------------------------
+
+        [Fact]
+        public void NotTakenBranch_ShouldContinueSequentialExecution() {
+            var (cpu, regs, _) = CreateCpu(
+                EncodeI(0x13, 1, 0, 0, 1),  // addi x1,x0,1
+                EncodeI(0x13, 2, 0, 0, 2),  // addi x2,x0,2
+                EncodeB(0, 1, 2, 8),        // beq x1,x2,+8 (not taken)
+                EncodeI(0x13, 3, 0, 0, 10), // addi x3,x0,10
+                Ebreak
+            );
+
+            Run(cpu);
+
+            Assert.Equal(10u, regs.Read(3));
+        }
+    }
+
 }
+

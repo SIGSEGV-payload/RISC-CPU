@@ -217,17 +217,6 @@ namespace RISC_CPU.Simulator.Pipeline {
             }
         }
 
-        private static string Describe(IdExRegister info) {
-            string name = info.Command.ToString().ToLowerInvariant();
-            int rd = info.Rd;
-            int rs1 = info.Rs1;
-            int rs2 = info.Rs2;
-            if (rd != 0) {
-                return $"{name} x{rd}";
-            } else 
-            return name;
-        }
-
         // Check if all registers executed
         private bool IsEmpty() => !_memWb.Valid && !_exMem.Valid && !_idEx.Valid && !_ifId.Valid;
 
@@ -239,8 +228,8 @@ namespace RISC_CPU.Simulator.Pipeline {
 
             if (_memWb.Control.RegWrite) {
                 _regs.Write(_memWb.Rd, _memWb.Result);
-                InstructionsRetired++;
             }
+            InstructionsRetired++;
             
             trace.WbPc = _memWb.Pc;
             trace.WbText = "r" + _memWb.Rd.ToString().PadLeft(2, '0');
@@ -308,7 +297,7 @@ namespace RISC_CPU.Simulator.Pipeline {
                 Pc = _idEx.Pc,
                 InstructionWord = _idEx.InstructionWord,
                 AluResult = aluResult,
-                StoreValue = _idEx.Rs2Value,
+                StoreValue = SelectOperand(fwd.Rs2Source, _idEx.Rs2Value, _exMem, _memWb),
                 Rd = _idEx.Rd,
                 Control = _idEx.Control,
             };
@@ -333,7 +322,7 @@ namespace RISC_CPU.Simulator.Pipeline {
 
             // Check hazard
             if (HazardUnit.LoadUseHazard(idRs1, idRs2, _idEx)) {
-                if (HazardUnit.IsNone(hazard))
+                if (!HazardUnit.IsNone(hazard))
                     throw new HazardException("got load-use hazard, but previous state is not None");
 
                 hazard = HazardUnit.LoadUseStall();
@@ -370,6 +359,10 @@ namespace RISC_CPU.Simulator.Pipeline {
             if (_draining) {
                 trace.IfPc = _ifId.Pc;
                 trace.IfText = "drain";
+            } else if (hazard.StallIfId) {
+                nextIfId = _ifId;
+                trace.IfPc = _ifId.Pc;
+                trace.IfText = "stall";
             } else if (hazard.FlushIfId) {
                 nextIfId = default;
                 _pc = states.branchTarget;
