@@ -20,12 +20,13 @@ namespace RISC_CPU_Simulation.Cli {
             uint DataLength = reader.ReadUInt32();
 
             uint[] Code = new uint[CodeLength];
-            byte[] Data = new byte[DataLength];
 
             // code: uint[] -> little-endian bytes
             for (uint command = 0; command < CodeLength; command += 1) {
                 Code[command] = reader.ReadUInt32();
             }
+
+            byte[] Data = reader.ReadBytes((int)DataLength);
 
             program = new AssembledProgram() {
                 Code = Code, Data = Data,
