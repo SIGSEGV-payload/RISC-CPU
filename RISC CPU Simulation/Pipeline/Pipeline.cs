@@ -67,8 +67,6 @@ namespace RISC_CPU.Simulator.Pipeline {
         public Pipeline(RegisterFile regs, Memory mem, uint entryPoint) {
             _regs = regs;
 
-            regs.Write(2, (uint)mem.Size); // sp is initialized to the end of memory
-
             _mem = mem;
             _pc = entryPoint;
         }
