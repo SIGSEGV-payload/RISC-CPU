@@ -25,12 +25,6 @@ namespace RISC_CPU.Simulator.Pipeline {
         public string ExText  = "";
         public string MemText = "";
         public string WbText  = "";
-
-        // Extra flags for coloring the diagram.
-        public bool IdStall;
-        public bool IfFlush;
-
-        public static bool IsBubble(uint pc) => pc == Empty;
     }
 
     public sealed class PipelineStates {
